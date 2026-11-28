@@ -31,3 +31,23 @@ CREATE TABLE IF NOT EXISTS meet_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_meet_sessions_user_email ON meet_sessions ("userEmail");
 CREATE INDEX IF NOT EXISTS idx_meet_sessions_meeting_id ON meet_sessions ("meetingId");
+
+-- Optional backfill: if the wrapper and Engagement-Analysis-System share the same
+-- PostgreSQL database and you have historical sessions in engagement_sessions
+-- created before the wrapper split, uncomment and run once to migrate them:
+--
+-- INSERT INTO meet_sessions (
+--   "sessionId", "meetingId", "userEmail", "userName", "userId", "role",
+--   "endReason", "startedAt", "savedAt", "framesCaptured", "framesWithFace",
+--   "framesCenterCrop", "avgFrameMs", "maxFrameMs", "windowsSent", "windowsUnsent",
+--   "windowsStored", "windowsInferred", "avgEngagementScore", "dominantLabel",
+--   "createdAt", "updatedAt"
+-- )
+-- SELECT
+--   "sessionId", "meetingId", LOWER("userEmail"), "userName", "userId", "role",
+--   "endReason", "startedAt", "savedAt", "framesCaptured", "framesWithFace",
+--   "framesCenterCrop", "avgFrameMs", "maxFrameMs", "windowsSent", "windowsUnsent",
+--   "windowsStored", "windowsInferred", "avgEngagementScore", "dominantLabel",
+--   "createdAt", "updatedAt"
+-- FROM engagement_sessions
+-- ON CONFLICT ("sessionId") DO NOTHING;

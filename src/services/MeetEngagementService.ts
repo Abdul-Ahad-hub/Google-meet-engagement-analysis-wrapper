@@ -53,10 +53,15 @@ export class MeetEngagementService implements IMeetEngagementService {
     private readonly engineClient: IEngagementEngineClient,
   ) {}
 
+  private normalizeEmail(email: string | null | undefined): string | null {
+    const v = email?.trim().toLowerCase();
+    return v ? v : null;
+  }
+
   async analyzeFrame(dto: MeetFrameDto): Promise<MeetWindowAnalysisResponse> {
     const context: SessionContext = {
       meetingId: dto.meetingId ?? null,
-      userEmail: dto.userEmail ?? null,
+      userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
     };
@@ -101,8 +106,8 @@ export class MeetEngagementService implements IMeetEngagementService {
       maxFrameMs: dto.maxFrameMs,
       windowsSent: dto.windowsSent,
       windowsUnsent: dto.windowsUnsent,
-      ...(dto.routing !== undefined ? { routing: dto.routing } : {}),
-      ...(dto.mode !== undefined ? { mode: dto.mode } : {}),
+      ...(dto.routing != null ? { routing: dto.routing } : {}),
+      ...(dto.mode != null ? { mode: dto.mode } : {}),
     };
 
     const { session: engineSession } = await this.engineClient.saveSession(engineSummaryPayload);
@@ -111,7 +116,7 @@ export class MeetEngagementService implements IMeetEngagementService {
     const saved = await this.meetSessionRepository.upsertSession({
       sessionId: dto.sessionId,
       meetingId: dto.meetingId ?? cached?.meetingId ?? null,
-      userEmail: dto.userEmail ?? cached?.userEmail ?? null,
+      userEmail: this.normalizeEmail(dto.userEmail) ?? cached?.userEmail ?? null,
       userName: dto.userName ?? cached?.userName ?? null,
       userId: dto.userId ?? cached?.userId ?? null,
       role: dto.role ?? null,
@@ -147,7 +152,7 @@ export class MeetEngagementService implements IMeetEngagementService {
   async saveOnlyResult(dto: OnlyResultDto): Promise<unknown> {
     this.sessionContextCache.set(dto.sessionId, {
       meetingId: dto.meetingId ?? null,
-      userEmail: dto.userEmail ?? null,
+      userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
     });
@@ -175,7 +180,7 @@ export class MeetEngagementService implements IMeetEngagementService {
   async analyzeOnlyLandmarks(dto: OnlyLandmarksDto): Promise<unknown> {
     this.sessionContextCache.set(dto.sessionId, {
       meetingId: dto.meetingId ?? null,
-      userEmail: dto.userEmail ?? null,
+      userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
     });
@@ -268,8 +273,10 @@ export class MeetEngagementService implements IMeetEngagementService {
   }
 
   async listUserSessions(userEmail: string): Promise<MeetSession[]> {
+    const normalized = this.normalizeEmail(userEmail);
+    if (!normalized) return [];
     return this.meetSessionRepository.findSessionsByUserEmail(
-      userEmail,
+      normalized,
       MeetEngagementService.MAX_LISTED_SESSIONS,
     );
   }
@@ -279,8 +286,9 @@ export class MeetEngagementService implements IMeetEngagementService {
     userEmail: string,
   ): Promise<MeetSessionReport | null> {
     const report = await this.getSessionReport(sessionId);
-    const owner = report.session?.userEmail?.toLowerCase();
-    return owner && owner === userEmail.toLowerCase() ? report : null;
+    const owner = this.normalizeEmail(report.session?.userEmail);
+    const requester = this.normalizeEmail(userEmail);
+    return owner && requester && owner === requester ? report : null;
   }
 
   private enrichWindowResult(

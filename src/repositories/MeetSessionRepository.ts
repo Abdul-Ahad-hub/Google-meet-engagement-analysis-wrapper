@@ -30,11 +30,12 @@ export class MeetSessionRepository implements IMeetSessionRepository {
 
   async findSessionsByUserEmail(userEmail: string, limit: number): Promise<MeetSession[]> {
     try {
-      return await this.sessionRepository.find({
-        where: { userEmail },
-        order: { savedAt: 'DESC' },
-        take: limit,
-      });
+      return await this.sessionRepository
+        .createQueryBuilder('s')
+        .where('LOWER(s.userEmail) = LOWER(:userEmail)', { userEmail: userEmail.trim() })
+        .orderBy('s.savedAt', 'DESC')
+        .take(limit)
+        .getMany();
     } catch (err) {
       throw new PersistenceException({
         operation: 'findSessionsByUserEmail',
