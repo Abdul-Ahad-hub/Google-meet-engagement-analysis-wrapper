@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { MeetSession } from '../entities/MeetSession';
 import { IMeetSessionRepository } from '../interfaces/repository/IMeetSessionRepository';
 import { PersistenceException } from '../common/exceptions/Exceptions';
@@ -39,6 +39,55 @@ export class MeetSessionRepository implements IMeetSessionRepository {
     } catch (err) {
       throw new PersistenceException({
         operation: 'findSessionsByUserEmail',
+        cause: (err as Error).message,
+      });
+    }
+  }
+
+  async findSessionsByMeetingRecordId(meetingRecordId: string): Promise<MeetSession[]> {
+    try {
+      return await this.sessionRepository.find({
+        where: { meetingRecordId },
+        order: { savedAt: 'DESC' },
+      });
+    } catch (err) {
+      throw new PersistenceException({
+        operation: 'findSessionsByMeetingRecordId',
+        cause: (err as Error).message,
+      });
+    }
+  }
+
+  async findSessionsByMeetingRecordIds(meetingRecordIds: string[]): Promise<MeetSession[]> {
+    if (meetingRecordIds.length === 0) return [];
+    try {
+      return await this.sessionRepository.find({
+        where: { meetingRecordId: In(meetingRecordIds) },
+        order: { savedAt: 'DESC' },
+      });
+    } catch (err) {
+      throw new PersistenceException({
+        operation: 'findSessionsByMeetingRecordIds',
+        cause: (err as Error).message,
+      });
+    }
+  }
+
+  async findSessionsByMeetingCode(
+    meetingId: string,
+    after?: Date,
+    before?: Date,
+  ): Promise<MeetSession[]> {
+    try {
+      const qb = this.sessionRepository
+        .createQueryBuilder('s')
+        .where('s.meetingId = :meetingId', { meetingId });
+      if (after) qb.andWhere('s.savedAt >= :after', { after });
+      if (before) qb.andWhere('s.savedAt <= :before', { before });
+      return await qb.orderBy('s.savedAt', 'DESC').getMany();
+    } catch (err) {
+      throw new PersistenceException({
+        operation: 'findSessionsByMeetingCode',
         cause: (err as Error).message,
       });
     }

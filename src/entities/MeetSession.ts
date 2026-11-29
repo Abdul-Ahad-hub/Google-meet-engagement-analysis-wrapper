@@ -8,10 +8,10 @@ import {
 } from 'typeorm';
 
 /**
- * Google Meet session record owned by a signed-in Google user.
+ * Google Meet session record owned by a participant or host.
  * Links the capture `sessionId` (analyzed by Engagement-Analysis-System)
- * to Google Meet metadata (`meetingId`, `role`) and Google user identity
- * (`userEmail`, `userName`, `userId`).
+ * to Google Meet metadata (`meetingRecordId`, `meetingId`, `meetingTitle`, `role`)
+ * and user identity (`userEmail`, `userName`, `userId`).
  */
 @Entity('meet_sessions')
 export class MeetSession {
@@ -20,8 +20,15 @@ export class MeetSession {
   sessionId!: string;
 
   @Index()
+  @Column({ type: 'uuid', nullable: true })
+  meetingRecordId!: string | null;
+
+  @Index()
   @Column({ type: 'varchar', nullable: true })
   meetingId!: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  meetingTitle!: string | null;
 
   @Index()
   @Column({ type: 'varchar', nullable: true })

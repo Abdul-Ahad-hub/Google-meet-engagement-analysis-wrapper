@@ -36,6 +36,14 @@ export class MeetSessionSummaryDto {
 
   @IsOptional()
   @IsString()
+  meetingTitle?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  meetingRecordId?: string | null;
+
+  @IsOptional()
+  @IsString()
   role!: string | null;
 
   @IsDateString()

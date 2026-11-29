@@ -128,6 +128,14 @@ export class MeetFrameDto {
   @IsString()
   meetingId!: string | null;
 
+  @IsOptional()
+  @IsString()
+  meetingTitle?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  meetingRecordId?: string | null;
+
   @IsInt()
   @Min(0)
   windowIndex!: number;

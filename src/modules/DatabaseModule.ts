@@ -2,11 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import * as pg from 'pg';
+import { EmailOtp } from '../entities/EmailOtp';
+import { MeetAttendance } from '../entities/MeetAttendance';
+import { MeetMeeting } from '../entities/MeetMeeting';
 import { MeetSession } from '../entities/MeetSession';
 
 /**
  * Owns the Neon (Postgres) connection for the Google Meet wrapper.
- * Persists `meet_sessions` (user ownership + meeting metadata).
+ * Persists `meet_sessions`, `meet_meetings`, `meet_attendance`, and `email_otps`.
  */
 @Module({
   imports: [
@@ -29,7 +32,7 @@ import { MeetSession } from '../entities/MeetSession';
           url,
           manualInitialization: !url,
           ssl: { rejectUnauthorized: false, ...(servername ? { servername } : {}) },
-          entities: [MeetSession],
+          entities: [MeetSession, MeetMeeting, MeetAttendance, EmailOtp],
           synchronize: true,
           extra: {
             max: 1,

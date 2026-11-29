@@ -5,10 +5,12 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AuthService } from '../../services/AuthService';
 
 export interface AuthenticatedUser {
   email: string | null;
   sub: string | null;
+  name?: string | null;
 }
 
 interface CacheEntry {
@@ -17,17 +19,18 @@ interface CacheEntry {
 }
 
 /**
- * Verifies the Google OAuth access token sent by the Meet extension or
- * Analytics Dashboard as `Authorization: Bearer <token>`.
- *
- * Results are cached per token for up to 5 minutes so frequent window
- * uploads from extensions do not hit Google's tokeninfo endpoint every time.
+ * Verifies the Bearer token sent by the Dashboard or Meet extension.
+ * Supports both:
+ *   1. Wrapper-issued HMAC-SHA256 tokens from Brevo Email OTP sign-in (`v1.*`).
+ *   2. Google OAuth access tokens (via Google tokeninfo, cached for 5 minutes).
  */
 @Injectable()
 export class GoogleAuthGuard implements CanActivate {
   private static readonly CACHE_TTL_MS = 5 * 60_000;
   private readonly logger = new Logger(GoogleAuthGuard.name);
   private readonly cache = new Map<string, CacheEntry>();
+
+  constructor(private readonly authService: AuthService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
@@ -38,16 +41,22 @@ export class GoogleAuthGuard implements CanActivate {
       return true;
     }
 
-    const user = await this.verify(token);
-    if (!user) {
-      throw new UnauthorizedException('Invalid or expired Google bearer token');
+    const otpUser = this.authService.verifyToken(token);
+    if (otpUser) {
+      req.user = otpUser;
+      return true;
     }
 
-    req.user = user;
+    const googleUser = await this.verifyGoogleToken(token);
+    if (!googleUser) {
+      throw new UnauthorizedException('Invalid or expired verification token');
+    }
+
+    req.user = googleUser;
     return true;
   }
 
-  private async verify(token: string): Promise<AuthenticatedUser | null> {
+  private async verifyGoogleToken(token: string): Promise<AuthenticatedUser | null> {
     const now = Date.now();
     const cached = this.cache.get(token);
     if (cached && cached.expiresAt > now) {

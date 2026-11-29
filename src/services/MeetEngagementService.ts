@@ -5,6 +5,7 @@ import type {
   MeetWindowAnalysisResponse,
 } from '../interfaces/service/IMeetEngagementService';
 import type { IMeetSessionRepository } from '../interfaces/repository/IMeetSessionRepository';
+import type { IMeetMeetingRepository } from '../interfaces/repository/IMeetMeetingRepository';
 import type {
   EngineFramePayload,
   EngineSessionSummaryPayload,
@@ -20,11 +21,14 @@ import { OnlyLandmarksDto } from '../dtos/OnlyLandmarksDto';
 import { MeetSession } from '../entities/MeetSession';
 import {
   ENGAGEMENT_ENGINE_CLIENT,
+  MEET_MEETING_REPOSITORY,
   MEET_SESSION_REPOSITORY,
 } from '../common/constants/injection-tokens';
 
 interface SessionContext {
+  meetingRecordId: string | null;
   meetingId: string | null;
+  meetingTitle: string | null;
   userEmail: string | null;
   userName: string | null;
   userId: string | null;
@@ -36,7 +40,8 @@ interface SessionContext {
  * Responsibilities:
  *   1. Strip Google Meet / user fields before forwarding capture payloads
  *      to the domain-agnostic Engagement-Analysis-System engine.
- *   2. Persist Google Meet session metadata and user ownership in `meet_sessions`.
+ *   2. Persist Google Meet session metadata, meeting linkage, and user ownership
+ *      in `meet_sessions`.
  *   3. Enrich engine window results with Meet/user context for the extension
  *      and the owner-scoped Analytics Dashboard.
  */
@@ -49,6 +54,8 @@ export class MeetEngagementService implements IMeetEngagementService {
   constructor(
     @Inject(MEET_SESSION_REPOSITORY)
     private readonly meetSessionRepository: IMeetSessionRepository,
+    @Inject(MEET_MEETING_REPOSITORY)
+    private readonly meetMeetingRepository: IMeetMeetingRepository,
     @Inject(ENGAGEMENT_ENGINE_CLIENT)
     private readonly engineClient: IEngagementEngineClient,
   ) {}
@@ -60,7 +67,9 @@ export class MeetEngagementService implements IMeetEngagementService {
 
   async analyzeFrame(dto: MeetFrameDto): Promise<MeetWindowAnalysisResponse> {
     const context: SessionContext = {
+      meetingRecordId: dto.meetingRecordId ?? null,
       meetingId: dto.meetingId ?? null,
+      meetingTitle: dto.meetingTitle ?? null,
       userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
@@ -113,9 +122,25 @@ export class MeetEngagementService implements IMeetEngagementService {
     const { session: engineSession } = await this.engineClient.saveSession(engineSummaryPayload);
 
     const cached = this.sessionContextCache.get(dto.sessionId);
+    const meetingId = dto.meetingId ?? cached?.meetingId ?? null;
+    let meetingRecordId = dto.meetingRecordId ?? cached?.meetingRecordId ?? null;
+    let meetingTitle = dto.meetingTitle ?? cached?.meetingTitle ?? null;
+
+    if (meetingId && (!meetingRecordId || !meetingTitle)) {
+      const linkedMeeting =
+        (await this.meetMeetingRepository.findActiveByMeetingId(meetingId)) ??
+        (await this.meetMeetingRepository.findLatestByMeetingId(meetingId));
+      if (linkedMeeting) {
+        meetingRecordId = meetingRecordId ?? linkedMeeting.id;
+        meetingTitle = meetingTitle ?? linkedMeeting.meetingTitle;
+      }
+    }
+
     const saved = await this.meetSessionRepository.upsertSession({
       sessionId: dto.sessionId,
-      meetingId: dto.meetingId ?? cached?.meetingId ?? null,
+      meetingRecordId,
+      meetingId,
+      meetingTitle,
       userEmail: this.normalizeEmail(dto.userEmail) ?? cached?.userEmail ?? null,
       userName: dto.userName ?? cached?.userName ?? null,
       userId: dto.userId ?? cached?.userId ?? null,
@@ -151,7 +176,9 @@ export class MeetEngagementService implements IMeetEngagementService {
 
   async saveOnlyResult(dto: OnlyResultDto): Promise<unknown> {
     this.sessionContextCache.set(dto.sessionId, {
+      meetingRecordId: null,
       meetingId: dto.meetingId ?? null,
+      meetingTitle: null,
       userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
@@ -179,7 +206,9 @@ export class MeetEngagementService implements IMeetEngagementService {
 
   async analyzeOnlyLandmarks(dto: OnlyLandmarksDto): Promise<unknown> {
     this.sessionContextCache.set(dto.sessionId, {
+      meetingRecordId: null,
       meetingId: dto.meetingId ?? null,
+      meetingTitle: null,
       userEmail: this.normalizeEmail(dto.userEmail),
       userName: dto.userName ?? null,
       userId: dto.userId ?? null,
@@ -204,6 +233,8 @@ export class MeetEngagementService implements IMeetEngagementService {
   async analyzeVideo(video: EngineUpload, meta: Record<string, unknown>): Promise<unknown> {
     const cleanMeta = { ...meta };
     delete cleanMeta.meetingId;
+    delete cleanMeta.meetingTitle;
+    delete cleanMeta.meetingRecordId;
     delete cleanMeta.userEmail;
     delete cleanMeta.userName;
     delete cleanMeta.userId;
@@ -217,6 +248,8 @@ export class MeetEngagementService implements IMeetEngagementService {
   ): Promise<unknown> {
     const cleanMeta = { ...meta };
     delete cleanMeta.meetingId;
+    delete cleanMeta.meetingTitle;
+    delete cleanMeta.meetingRecordId;
     delete cleanMeta.userEmail;
     delete cleanMeta.userName;
     delete cleanMeta.userId;
@@ -228,13 +261,23 @@ export class MeetEngagementService implements IMeetEngagementService {
       this.meetSessionRepository.findSession(sessionId),
       this.engineClient.flushSession(sessionId),
     ]);
-    const context: SessionContext = meetSession ??
-      this.sessionContextCache.get(sessionId) ?? {
-        meetingId: null,
-        userEmail: null,
-        userName: null,
-        userId: null,
-      };
+    const context: SessionContext = meetSession
+      ? {
+          meetingRecordId: meetSession.meetingRecordId,
+          meetingId: meetSession.meetingId,
+          meetingTitle: meetSession.meetingTitle,
+          userEmail: meetSession.userEmail,
+          userName: meetSession.userName,
+          userId: meetSession.userId,
+        }
+      : (this.sessionContextCache.get(sessionId) ?? {
+          meetingRecordId: null,
+          meetingId: null,
+          meetingTitle: null,
+          userEmail: null,
+          userName: null,
+          userId: null,
+        });
     return flushed.map((r) => this.enrichWindowResult(r, context));
   }
 
@@ -244,13 +287,23 @@ export class MeetEngagementService implements IMeetEngagementService {
       this.engineClient.getSessionReport(sessionId),
     ]);
 
-    const context: SessionContext = meetSession ??
-      this.sessionContextCache.get(sessionId) ?? {
-        meetingId: null,
-        userEmail: null,
-        userName: null,
-        userId: null,
-      };
+    const context: SessionContext = meetSession
+      ? {
+          meetingRecordId: meetSession.meetingRecordId,
+          meetingId: meetSession.meetingId,
+          meetingTitle: meetSession.meetingTitle,
+          userEmail: meetSession.userEmail,
+          userName: meetSession.userName,
+          userId: meetSession.userId,
+        }
+      : (this.sessionContextCache.get(sessionId) ?? {
+          meetingRecordId: null,
+          meetingId: null,
+          meetingTitle: null,
+          userEmail: null,
+          userName: null,
+          userId: null,
+        });
 
     const mergedSession: MeetSession | null = meetSession
       ? {
@@ -286,9 +339,22 @@ export class MeetEngagementService implements IMeetEngagementService {
     userEmail: string,
   ): Promise<MeetSessionReport | null> {
     const report = await this.getSessionReport(sessionId);
-    const owner = this.normalizeEmail(report.session?.userEmail);
     const requester = this.normalizeEmail(userEmail);
-    return owner && requester && owner === requester ? report : null;
+    if (!requester || !report.session) return null;
+
+    const owner = this.normalizeEmail(report.session.userEmail);
+    if (owner && owner === requester) return report;
+
+    // Also allow the host of the parent meeting to view any participant's session timeline.
+    if (report.session.meetingRecordId) {
+      const parent = await this.meetMeetingRepository.findMeetingById(
+        report.session.meetingRecordId,
+      );
+      if (parent && this.normalizeEmail(parent.hostEmail) === requester) {
+        return report;
+      }
+    }
+    return null;
   }
 
   private enrichWindowResult(
